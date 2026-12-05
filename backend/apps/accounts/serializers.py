@@ -52,9 +52,7 @@ class RegistrationSerializer(serializers.Serializer):
             phone_number=phone_number
         )
         verification_token = EmailVerificationToken.objects.create(user=user)
-        transaction.on_commit(
-            lambda: send_verification_email(user, verification_token.token)
-        )
+
         def send_email_safely():
             try:
                 send_verification_email(user, verification_token.token)
@@ -71,7 +69,7 @@ class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
 class CustomerProfileSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(
         source='user.email',
-        read_only=True    
+        read_only=True
     )
 
     class Meta:
@@ -95,4 +93,3 @@ class DeliveryAddressSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
-    

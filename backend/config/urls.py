@@ -15,6 +15,7 @@ urlpatterns = [
     path('api/accounts/token/', EmailTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/accounts/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/accounts/', include('apps.accounts.urls')),
+    path('api/orders/', include('apps.orders.urls')),
 ]
 
 if settings.DEBUG:
