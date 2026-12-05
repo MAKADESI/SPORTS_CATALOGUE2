@@ -14,10 +14,13 @@ class BrandSerializer(serializers.ModelSerializer):
 
 
 class ProductVariantSerializer(serializers.ModelSerializer):
-    stock_quantity = serializers.IntegerField(
-        source='stock.quantity',
-        read_only=True
-    )
+    stock_quantity = serializers.SerializerMethodField()
+
+    def get_stock_quantity(self, obj):
+        try:
+            return obj.stock.quantity
+        except ProductVariant.stock.RelatedObjectDoesNotExist:
+            return 0
 
     class Meta:
         model = ProductVariant
@@ -51,7 +54,10 @@ class ProductSerializer(serializers.ModelSerializer):
     in_stock = serializers.SerializerMethodField()
 
     def get_in_stock(self, obj):
-        return obj.variants.filter(stock__quantity__gt=0).exists()
+        return any(
+            hasattr(variant, 'stock') and variant.stock.quantity > 0
+            for variant in obj.variants.all()
+        )
 
     class Meta:
         model = Product
