@@ -9,6 +9,7 @@ from apps.orders.models import Order
 from apps.orders.serializers import (
     OrderCreateSerializer,
     OrderReadSerializer,
+    OrderStatusUpdateSerializer,
 )
 
 
@@ -62,3 +63,10 @@ class OrderDetailView(generics.RetrieveAPIView):
             .filter(user=self.request.user)
             .prefetch_related('items')
         )
+
+
+class OrderStatusUpdateView(generics.UpdateAPIView):
+    queryset = Order.objects.all()
+    serializer_class = OrderStatusUpdateSerializer
+    permission_classes = [permissions.IsAdminUser]
+    http_method_names = ['patch', 'options', 'head']

@@ -355,3 +355,40 @@ class OrderAPITests(TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+    def test_staff_can_update_order_status(self):
+        staff = User.objects.create_user(
+            username='order_staff',
+            password='TestPassword123!',
+            is_staff=True
+        )
+        order = Order.objects.create(user=self.user)
+
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.patch(
+            f'/api/orders/{order.id}/status/',
+            {'status': 'confirmed'},
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CONFIRMED)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.UNPAID)
+
+    def test_regular_customer_cannot_update_order_status(self):
+        order = Order.objects.create(user=self.user)
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            f'/api/orders/{order.id}/status/',
+            {'status': 'confirmed'},
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PENDING)
