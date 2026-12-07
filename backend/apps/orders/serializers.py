@@ -5,6 +5,7 @@ from rest_framework import serializers
 from apps.catalog.models import ProductVariant
 from apps.inventory.models import Stock
 from apps.orders.models import Order, OrderItem
+from apps.orders.services import cancel_order
 
 
 class OrderItemInputSerializer(serializers.Serializer):
@@ -181,3 +182,16 @@ class OrderStatusUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Order
         fields = ['status']
+
+    def update(self, instance, validated_data):
+        new_status = validated_data.get('status')
+
+        if instance.status == Order.Status.CANCELLED:
+            raise serializers.ValidationError(
+                "A cancelled order cannot be reopened or changed."
+            )
+
+        if new_status == Order.Status.CANCELLED:
+            return cancel_order(instance.pk, staff=True)
+
+        return super().update(instance, validated_data)

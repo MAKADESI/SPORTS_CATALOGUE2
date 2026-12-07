@@ -392,3 +392,420 @@ class OrderAPITests(TestCase):
 
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.PENDING)
+
+
+    def test_customer_can_cancel_pending_order_and_restore_stock(self):
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_customer_cannot_cancel_another_customers_order(self):
+        another_user = User.objects.create_user(
+            username='another_customer',
+            password='TestPassword123!'
+        )
+        order = Order.objects.create(user=another_user)
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_customer_cannot_cancel_confirmed_order(self):
+        order = Order.objects.create(
+            user=self.user,
+            status=Order.Status.CONFIRMED
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CONFIRMED)
+
+    def test_customer_can_cancel_paid_pending_order_without_refund(self):
+        order = Order.objects.create(
+            user=self.user,
+            payment_status=Order.PaymentStatus.PAID
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.PAID)
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_cannot_cancel_order_twice_or_restore_stock_twice(self):
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        first_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(first_response.status_code, 200)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+        second_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(second_response.status_code, 400)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_staff_can_cancel_order_and_restore_stock(self):
+        staff = User.objects.create_user(
+            username='cancellation_staff',
+            password='TestPassword123!',
+            is_staff=True
+        )
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.patch(
+            f'/api/orders/{order.id}/status/',
+            {'status': 'cancelled'},
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_missing_stock_rolls_back_cancellation_and_restoration(self):
+        second_variant = self.variant.__class__.objects.create(
+            product=self.product,
+            sku='ROLLBACK-TEST-SKU',
+            size='L',
+            color='Blue'
+        )
+
+        order = Order.objects.create(user=self.user)
+
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=second_variant,
+            product_name=self.product.name,
+            sku=second_variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=1
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(self.stock.quantity, 8)
+
+    def test_cannot_cancel_order_twice_or_restore_stock_twice(self):
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        first_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(first_response.status_code, 200)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+        second_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(second_response.status_code, 400)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_staff_can_cancel_order_and_restore_stock(self):
+        staff = User.objects.create_user(
+            username='cancellation_staff',
+            password='TestPassword123!',
+            is_staff=True
+        )
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.patch(
+            f'/api/orders/{order.id}/status/',
+            {'status': 'cancelled'},
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_missing_stock_rolls_back_cancellation_and_restoration(self):
+        second_variant = self.variant.__class__.objects.create(
+            product=self.product,
+            sku='ROLLBACK-TEST-SKU',
+            size='L',
+            color='Blue'
+        )
+
+        order = Order.objects.create(user=self.user)
+
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=second_variant,
+            product_name=self.product.name,
+            sku=second_variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=1
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(self.stock.quantity, 8)
+
+    def test_cannot_cancel_order_twice_or_restore_stock_twice(self):
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        first_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(first_response.status_code, 200)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+        second_response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+        self.assertEqual(second_response.status_code, 400)
+
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_staff_can_cancel_order_and_restore_stock(self):
+        staff = User.objects.create_user(
+            username='cancellation_staff',
+            password='TestPassword123!',
+            is_staff=True
+        )
+        order = Order.objects.create(user=self.user)
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.patch(
+            f'/api/orders/{order.id}/status/',
+            {'status': 'cancelled'},
+            format='json'
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_missing_stock_rolls_back_cancellation_and_restoration(self):
+        second_variant = self.variant.__class__.objects.create(
+            product=self.product,
+            sku='ROLLBACK-TEST-SKU',
+            size='L',
+            color='Blue'
+        )
+
+        order = Order.objects.create(user=self.user)
+
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            product_name=self.product.name,
+            sku=self.variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=2
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=second_variant,
+            product_name=self.product.name,
+            sku=second_variant.sku,
+            unit_price=Decimal('2500.00'),
+            quantity=1
+        )
+
+        self.stock.quantity = 8
+        self.stock.save()
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            f'/api/orders/{order.id}/cancel/'
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+        order.refresh_from_db()
+        self.stock.refresh_from_db()
+
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertEqual(self.stock.quantity, 8)

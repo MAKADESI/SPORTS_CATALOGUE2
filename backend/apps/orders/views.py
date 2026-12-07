@@ -1,4 +1,4 @@
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404
 
 # Create your views here.
 
@@ -6,6 +6,7 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 
 from apps.orders.models import Order
+from apps.orders.services import cancel_order
 from apps.orders.serializers import (
     OrderCreateSerializer,
     OrderReadSerializer,
@@ -63,6 +64,23 @@ class OrderDetailView(generics.RetrieveAPIView):
             .filter(user=self.request.user)
             .prefetch_related('items')
         )
+
+
+class OrderCancelView(generics.GenericAPIView):
+    serializer_class = OrderReadSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        order = get_object_or_404(
+            Order,
+            pk=kwargs['pk'],
+            user=request.user
+        )
+
+        order = cancel_order(order.pk, customer=request.user)
+
+        serializer = self.get_serializer(order)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class OrderStatusUpdateView(generics.UpdateAPIView):
